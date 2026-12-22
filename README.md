@@ -54,3 +54,4 @@ Foreign keys connect devices to departments, employees to departments, and all h
 - Dates must use `YYYY-MM-DD`, for example `2026-12-21`.
 - This is a working academic prototype. Before real institutional deployment, add user authentication, role-based permissions, automated backups, audit logging, stronger input validation, and an approved data-retention policy.
 - The application is intended for demonstration with sample data. Do not enter sensitive personal or institutional data without permission.
+# College-IT-Asset-Maintenance-Management-System
