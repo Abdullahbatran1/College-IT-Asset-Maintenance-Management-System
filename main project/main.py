@@ -7,101 +7,7 @@ import sqlite3
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import date
-
-DB_NAME = "college_assets.db"
-
-SCHEMA = """
-PRAGMA foreign_keys = ON;
-CREATE TABLE IF NOT EXISTS departments (
-    department_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    location TEXT,
-    notes TEXT
-);
-CREATE TABLE IF NOT EXISTS employees (
-    employee_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    job_title TEXT,
-    phone TEXT,
-    department_id INTEGER,
-    FOREIGN KEY (department_id) REFERENCES departments(department_id)
-        ON UPDATE CASCADE ON DELETE SET NULL
-);
-CREATE TABLE IF NOT EXISTS devices (
-    device_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    asset_code TEXT NOT NULL UNIQUE,
-    device_name TEXT NOT NULL,
-    category TEXT,
-    brand TEXT,
-    model TEXT,
-    serial_number TEXT,
-    specifications TEXT,
-    received_date TEXT,
-    department_id INTEGER,
-    current_status TEXT NOT NULL DEFAULT 'Working',
-    notes TEXT,
-    FOREIGN KEY (department_id) REFERENCES departments(department_id)
-        ON UPDATE CASCADE ON DELETE SET NULL
-);
-CREATE TABLE IF NOT EXISTS maintenance (
-    maintenance_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_id INTEGER NOT NULL,
-    maintenance_date TEXT NOT NULL,
-    maintenance_type TEXT,
-    description TEXT NOT NULL,
-    cost REAL DEFAULT 0,
-    employee_id INTEGER,
-    FOREIGN KEY (device_id) REFERENCES devices(device_id)
-        ON UPDATE CASCADE ON DELETE CASCADE,
-    FOREIGN KEY (employee_id) REFERENCES employees(employee_id)
-        ON UPDATE CASCADE ON DELETE SET NULL
-);
-CREATE TABLE IF NOT EXISTS faults (
-    fault_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_id INTEGER NOT NULL,
-    fault_date TEXT NOT NULL,
-    description TEXT NOT NULL,
-    severity TEXT DEFAULT 'Medium',
-    resolution TEXT,
-    employee_id INTEGER,
-    FOREIGN KEY (device_id) REFERENCES devices(device_id)
-        ON UPDATE CASCADE ON DELETE CASCADE,
-    FOREIGN KEY (employee_id) REFERENCES employees(employee_id)
-        ON UPDATE CASCADE ON DELETE SET NULL
-);
-CREATE TABLE IF NOT EXISTS modifications (
-    modification_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_id INTEGER NOT NULL,
-    modification_date TEXT NOT NULL,
-    description TEXT NOT NULL,
-    employee_id INTEGER,
-    FOREIGN KEY (device_id) REFERENCES devices(device_id)
-        ON UPDATE CASCADE ON DELETE CASCADE,
-    FOREIGN KEY (employee_id) REFERENCES employees(employee_id)
-        ON UPDATE CASCADE ON DELETE SET NULL
-);
-CREATE INDEX IF NOT EXISTS idx_devices_asset_code ON devices(asset_code);
-CREATE INDEX IF NOT EXISTS idx_maintenance_device ON maintenance(device_id);
-CREATE INDEX IF NOT EXISTS idx_faults_device ON faults(device_id);
-"""
-
-class Database:
-    def __init__(self):
-        self.conn = sqlite3.connect(DB_NAME)
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
-
-    def all(self, query, params=()):
-        return self.conn.execute(query, params).fetchall()
-
-    def run(self, query, params=()):
-        cur = self.conn.execute(query, params)
-        self.conn.commit()
-        return cur.lastrowid
-
-    def close(self):
-        self.conn.close()
+from backend import Backend
 
 class AssetApp(tk.Tk):
     def __init__(self):
@@ -109,7 +15,7 @@ class AssetApp(tk.Tk):
         self.title("College IT Assets & Maintenance")
         self.geometry("1180x740")
         self.minsize(980, 620)
-        self.db = Database()
+        self.api = Backend()
         self.selected = {}
         self.configure(bg="#f3f5f8")
         self.style = ttk.Style(self)
@@ -306,38 +212,27 @@ class AssetApp(tk.Tk):
         self.refresh_dashboard(); self.refresh_reports()
 
     def refresh_departments(self):
-        rows=self.db.all("SELECT department_id,name,COALESCE(location,''),COALESCE(notes,'') FROM departments ORDER BY name")
+        rows=self.api.departments()
         self.fill_tree(self.dep_tree,rows)
         vals=[f"{r[0]} - {r[1]}" for r in rows]
         self.device_department["values"]=vals; self.emp_department["values"]=vals
 
     def refresh_employees(self):
-        rows=self.db.all("""SELECT e.employee_id,e.full_name,COALESCE(e.job_title,''),COALESCE(e.phone,''),COALESCE(d.name,'')
-                            FROM employees e LEFT JOIN departments d ON d.department_id=e.department_id ORDER BY e.full_name""")
+        rows=self.api.employees()
         self.fill_tree(self.emp_tree,rows)
         vals=[f"{r[0]} - {r[1]}" for r in rows]
         for k in ("maintenance","faults","modifications"):
             getattr(self,k+"_employee")["values"]=vals
 
     def refresh_devices(self):
-        rows=self.db.all("""SELECT v.device_id,v.asset_code,v.device_name,COALESCE(v.category,''),COALESCE(d.name,''),v.current_status,COALESCE(v.received_date,'')
-                            FROM devices v LEFT JOIN departments d ON d.department_id=v.department_id ORDER BY v.device_id DESC""")
+        rows=self.api.devices()
         self.fill_tree(self.device_tree,rows)
         vals=[f"{r[0]} - {r[1]} | {r[2]}" for r in rows]
         for k in ("maintenance","faults","modifications"):
             getattr(self,k+"_device")["values"]=vals
 
     def refresh_history(self,kind):
-        if kind=="maintenance":
-            q="""SELECT m.maintenance_id,m.maintenance_date,v.asset_code,m.description,COALESCE(m.maintenance_type,''),m.cost,COALESCE(e.full_name,'')
-                 FROM maintenance m JOIN devices v ON v.device_id=m.device_id LEFT JOIN employees e ON e.employee_id=m.employee_id ORDER BY m.maintenance_id DESC"""
-        elif kind=="faults":
-            q="""SELECT f.fault_id,f.fault_date,v.asset_code,f.description,f.severity,COALESCE(f.resolution,''),COALESCE(e.full_name,'')
-                 FROM faults f JOIN devices v ON v.device_id=f.device_id LEFT JOIN employees e ON e.employee_id=f.employee_id ORDER BY f.fault_id DESC"""
-        else:
-            q="""SELECT m.modification_id,m.modification_date,v.asset_code,m.description,COALESCE(e.full_name,'')
-                 FROM modifications m JOIN devices v ON v.device_id=m.device_id LEFT JOIN employees e ON e.employee_id=m.employee_id ORDER BY m.modification_id DESC"""
-        self.fill_tree(getattr(self,kind+"_tree"),self.db.all(q))
+        self.fill_tree(getattr(self,kind+"_tree"),self.api.history(kind))
 
     def fill_tree(self,tv,rows):
         tv.delete(*tv.get_children())
@@ -345,22 +240,16 @@ class AssetApp(tk.Tk):
 
     def refresh_dashboard(self):
         counts={
-            "devices":self.db.all("SELECT COUNT(*) FROM devices")[0][0],
-            "working":self.db.all("SELECT COUNT(*) FROM devices WHERE current_status='Working'")[0][0],
-            "repair":self.db.all("SELECT COUNT(*) FROM devices WHERE current_status='Under repair'")[0][0],
-            "retired":self.db.all("SELECT COUNT(*) FROM devices WHERE current_status='Retired'")[0][0]
+            "devices":self.api.count_devices(),
+            "working":self.api.count_devices("Working"),
+            "repair":self.api.count_devices("Under repair"),
+            "retired":self.api.count_devices("Retired")
         }
         for k,v in counts.items(): self.stat_labels[k].config(text=str(v))
-        rows=self.db.all("""SELECT m.maintenance_date,v.asset_code,v.device_name,m.description,COALESCE(e.full_name,'')
-                            FROM maintenance m JOIN devices v ON v.device_id=m.device_id
-                            LEFT JOIN employees e ON e.employee_id=m.employee_id
-                            ORDER BY m.maintenance_date DESC LIMIT 10""")
-        self.fill_tree(self.dash_tree,rows)
+        self.fill_tree(self.dash_tree,self.api.recent_maintenance())
 
     def refresh_reports(self):
-        rows=self.db.all("""SELECT v.asset_code,v.device_name,COALESCE(v.category,''),COALESCE(d.name,''),v.current_status,
-                         COALESCE((SELECT MAX(m.maintenance_date) FROM maintenance m WHERE m.device_id=v.device_id),'Not recorded')
-                         FROM devices v LEFT JOIN departments d ON d.department_id=v.department_id ORDER BY v.asset_code""")
+        rows=self.api.report()
         self.fill_tree(self.report_tree,rows)
         self.report_summary.config(text=f"Devices: {len(rows)} | Working: {sum(1 for r in rows if r[4]=='Working')} | Under repair: {sum(1 for r in rows if r[4]=='Under repair')} | Out of service: {sum(1 for r in rows if r[4]=='Out of service')} | Retired: {sum(1 for r in rows if r[4]=='Retired')}")
 
@@ -384,12 +273,9 @@ class AssetApp(tk.Tk):
         try:
             dep=self.get_combo_id(self.device_department)
             status=self.device_status.get() or "Working"
-            if self.selected.get("device"):
-                self.db.run("""UPDATE devices SET asset_code=?,device_name=?,category=?,brand=?,model=?,serial_number=?,specifications=?,received_date=?,department_id=?,current_status=?,notes=? WHERE device_id=?""",
-                    (*vals,dep,status,self.device_notes.get().strip(),self.selected["device"]))
-            else:
-                self.db.run("""INSERT INTO devices(asset_code,device_name,category,brand,model,serial_number,specifications,received_date,department_id,current_status,notes)
-                               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",(*vals,dep,status,self.device_notes.get().strip()))
+            keys=("asset_code","device_name","category","brand","model","serial_number","specifications","received_date")
+            data=dict(zip(keys,vals), department_id=dep, current_status=status, notes=self.device_notes.get().strip())
+            self.api.save("devices",data,self.selected.get("device"))
             self.clear_device(); self.refresh_all()
         except sqlite3.IntegrityError:
             messagebox.showerror("Duplicate asset code","Asset code must be unique.")
@@ -399,9 +285,9 @@ class AssetApp(tk.Tk):
     def select_device(self,event=None):
         rid=self.selected_id(self.device_tree)
         if not rid:return
-        row=self.db.all("SELECT asset_code,device_name,category,brand,model,serial_number,specifications,received_date,department_id,current_status,notes FROM devices WHERE device_id=?",(rid,))
-        if not row:return
-        v=row[0]; self.selected["device"]=int(rid)
+        v=self.api.get("devices",rid,"asset_code,device_name,category,brand,model,serial_number,specifications,received_date,department_id,current_status,notes")
+        if not v:return
+        self.selected["device"]=int(rid)
         for key,val in zip(("asset_code","device_name","category","brand","model","serial_number","specifications","received_date"),v[:8]):
             self.device_fields[key].delete(0,"end"); self.device_fields[key].insert(0,val or "")
         self.device_department.set(next((x for x in self.device_department["values"] if x.startswith(f"{v[8]} - ")), ""))
@@ -416,13 +302,11 @@ class AssetApp(tk.Tk):
         rid=self.selected_id(self.device_tree)
         if not rid:return messagebox.showinfo("Select device","Select a device first.")
         if messagebox.askyesno("Confirm","Delete this device and its linked history?"):
-            self.db.run("DELETE FROM devices WHERE device_id=?",(rid,)); self.clear_device(); self.refresh_all()
+            self.api.delete("devices",rid); self.clear_device(); self.refresh_all()
 
     def search_devices(self):
         term=(self.device_search.get() if hasattr(self,"device_search") else self.report_search.get()).strip()
-        rows=self.db.all("""SELECT v.device_id,v.asset_code,v.device_name,COALESCE(v.category,''),COALESCE(d.name,''),v.current_status,COALESCE(v.received_date,'')
-                            FROM devices v LEFT JOIN departments d ON d.department_id=v.department_id
-                            WHERE v.asset_code LIKE ? OR v.device_name LIKE ? ORDER BY v.device_id DESC""",(f"%{term}%",f"%{term}%"))
+        rows=self.api.search_devices(term)
         self.fill_tree(self.device_tree,rows); self.tabs.select(self.devices_tab)
 
     def save_department(self):
@@ -430,35 +314,33 @@ class AssetApp(tk.Tk):
         if not name:return messagebox.showwarning("Missing data","Department name is required.")
         try:
             rid=self.selected.get("department")
-            if rid:self.db.run("UPDATE departments SET name=?,location=?,notes=? WHERE department_id=?",(name,self.dep_location.get(),self.dep_notes.get(),rid))
-            else:self.db.run("INSERT INTO departments(name,location,notes) VALUES(?,?,?)",(name,self.dep_location.get(),self.dep_notes.get()))
+            self.api.save("departments",{"name":name,"location":self.dep_location.get(),"notes":self.dep_notes.get()},rid)
             self.clear_department();self.refresh_all()
         except sqlite3.IntegrityError:messagebox.showerror("Duplicate","This department already exists.")
     def select_department(self,event=None):
         rid=self.selected_id(self.dep_tree)
         if rid:
             self.selected["department"]=int(rid)
-            r=self.db.all("SELECT name,location,notes FROM departments WHERE department_id=?",(rid,))[0]
+            r=self.api.get("departments",rid,"name,location,notes")
             for w,v in zip((self.dep_name,self.dep_location,self.dep_notes),r):w.delete(0,"end");w.insert(0,v or "")
     def clear_department(self):
         self.clear_entries([self.dep_name,self.dep_location,self.dep_notes]);self.selected.pop("department",None)
     def delete_department(self):
         rid=self.selected_id(self.dep_tree)
         if rid and messagebox.askyesno("Confirm","Delete selected department? Devices/employees will remain without a department."):
-            self.db.run("DELETE FROM departments WHERE department_id=?",(rid,));self.clear_department();self.refresh_all()
+            self.api.delete("departments",rid);self.clear_department();self.refresh_all()
 
     def save_employee(self):
         name=self.emp_name.get().strip()
         if not name:return messagebox.showwarning("Missing data","Employee name is required.")
         dep=self.get_combo_id(self.emp_department)
         rid=self.selected.get("employee")
-        if rid:self.db.run("UPDATE employees SET full_name=?,job_title=?,phone=?,department_id=? WHERE employee_id=?",(name,self.emp_job.get(),self.emp_phone.get(),dep,rid))
-        else:self.db.run("INSERT INTO employees(full_name,job_title,phone,department_id) VALUES(?,?,?,?)",(name,self.emp_job.get(),self.emp_phone.get(),dep))
+        self.api.save("employees",{"full_name":name,"job_title":self.emp_job.get(),"phone":self.emp_phone.get(),"department_id":dep},rid)
         self.clear_employee();self.refresh_all()
     def select_employee(self,event=None):
         rid=self.selected_id(self.emp_tree)
         if rid:
-            self.selected["employee"]=int(rid);r=self.db.all("SELECT full_name,job_title,phone,department_id FROM employees WHERE employee_id=?",(rid,))[0]
+            self.selected["employee"]=int(rid);r=self.api.get("employees",rid,"full_name,job_title,phone,department_id")
             for w,v in zip((self.emp_name,self.emp_job,self.emp_phone),r[:3]):w.delete(0,"end");w.insert(0,v or "")
             self.emp_department.set(next((x for x in self.emp_department["values"] if x.startswith(f"{r[3]} - ")),""))
     def clear_employee(self):
@@ -466,7 +348,7 @@ class AssetApp(tk.Tk):
     def delete_employee(self):
         rid=self.selected_id(self.emp_tree)
         if rid and messagebox.askyesno("Confirm","Delete selected employee? Existing history will keep its record with no employee link."):
-            self.db.run("DELETE FROM employees WHERE employee_id=?",(rid,));self.clear_employee();self.refresh_all()
+            self.api.delete("employees",rid);self.clear_employee();self.refresh_all()
 
     def save_history(self,kind):
         device=self.get_combo_id(getattr(self,kind+"_device"))
@@ -481,30 +363,27 @@ class AssetApp(tk.Tk):
             typ=self.maintenance_type.get().strip()
             try:cost=float(self.maintenance_cost.get() or 0)
             except ValueError:return messagebox.showerror("Invalid cost","Cost must be numeric.")
-            rid=self.selected.get(kind)
-            if rid:self.db.run("UPDATE maintenance SET device_id=?,maintenance_date=?,description=?,maintenance_type=?,cost=?,employee_id=? WHERE maintenance_id=?",(device,dt,desc,typ,cost,emp,rid))
-            else:self.db.run("INSERT INTO maintenance(device_id,maintenance_date,description,maintenance_type,cost,employee_id) VALUES(?,?,?,?,?,?)",(device,dt,desc,typ,cost,emp))
+            extra={"maintenance_type":typ,"cost":cost}
         elif kind=="faults":
-            sev=self.fault_severity.get() or "Medium";res=self.fault_resolution.get().strip();rid=self.selected.get(kind)
-            if rid:self.db.run("UPDATE faults SET device_id=?,fault_date=?,description=?,severity=?,resolution=?,employee_id=? WHERE fault_id=?",(device,dt,desc,sev,res,emp,rid))
-            else:self.db.run("INSERT INTO faults(device_id,fault_date,description,severity,resolution,employee_id) VALUES(?,?,?,?,?,?)",(device,dt,desc,sev,res,emp))
+            extra={"severity":self.fault_severity.get() or "Medium","resolution":self.fault_resolution.get().strip()}
         else:
-            rid=self.selected.get(kind)
-            if rid:self.db.run("UPDATE modifications SET device_id=?,modification_date=?,description=?,employee_id=? WHERE modification_id=?",(device,dt,desc,emp,rid))
-            else:self.db.run("INSERT INTO modifications(device_id,modification_date,description,employee_id) VALUES(?,?,?,?)",(device,dt,desc,emp))
+            extra={}
+        date_col={"maintenance":"maintenance_date","faults":"fault_date","modifications":"modification_date"}[kind]
+        data={"device_id":device,date_col:dt,"description":desc,"employee_id":emp,**extra}
+        self.api.save(kind,data,self.selected.get(kind))
         self.clear_history(kind);self.refresh_all()
     def select_history(self,kind):
         rid=self.selected_id(getattr(self,kind+"_tree"))
         if not rid:return
         self.selected[kind]=int(rid)
         if kind=="maintenance":
-            r=self.db.all("SELECT device_id,maintenance_date,description,employee_id,maintenance_type,cost FROM maintenance WHERE maintenance_id=?",(rid,))[0]
+            r=self.api.get("maintenance",rid,"device_id,maintenance_date,description,employee_id,maintenance_type,cost")
             self.maintenance_type.delete(0,"end");self.maintenance_type.insert(0,r[4] or "")
             self.maintenance_cost.delete(0,"end");self.maintenance_cost.insert(0,str(r[5] or 0))
         elif kind=="faults":
-            r=self.db.all("SELECT device_id,fault_date,description,employee_id,severity,resolution FROM faults WHERE fault_id=?",(rid,))[0]
+            r=self.api.get("faults",rid,"device_id,fault_date,description,employee_id,severity,resolution")
             self.fault_severity.set(r[4]);self.fault_resolution.delete(0,"end");self.fault_resolution.insert(0,r[5] or "")
-        else:r=self.db.all("SELECT device_id,modification_date,description,employee_id FROM modifications WHERE modification_id=?",(rid,))[0]
+        else:r=self.api.get("modifications",rid,"device_id,modification_date,description,employee_id")
         getattr(self,kind+"_device").set(next((x for x in getattr(self,kind+"_device")["values"] if x.startswith(f"{r[0]} - ")),""))
         getattr(self,kind+"_date").delete(0,"end");getattr(self,kind+"_date").insert(0,r[1])
         getattr(self,kind+"_desc").delete(0,"end");getattr(self,kind+"_desc").insert(0,r[2])
@@ -520,26 +399,21 @@ class AssetApp(tk.Tk):
     def delete_history(self,kind):
         rid=self.selected_id(getattr(self,kind+"_tree"))
         if not rid:return messagebox.showinfo("Select record","Select a record first.")
-        table={"maintenance":"maintenance","faults":"faults","modifications":"modifications"}[kind]
-        idcol={"maintenance":"maintenance_id","faults":"fault_id","modifications":"modification_id"}[kind]
         if messagebox.askyesno("Confirm","Delete selected record?"):
-            self.db.run(f"DELETE FROM {table} WHERE {idcol}=?",(rid,));self.clear_history(kind);self.refresh_all()
+            self.api.delete(kind,rid);self.clear_history(kind);self.refresh_all()
 
     def export_csv(self):
         import csv
         from tkinter import filedialog
         path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV files","*.csv")],initialfile="device_report.csv")
         if not path:return
-        rows=self.db.all("""SELECT v.asset_code,v.device_name,COALESCE(v.category,''),COALESCE(v.brand,''),COALESCE(v.model,''),
-                         COALESCE(d.name,''),v.current_status,COALESCE(v.received_date,''),
-                         COALESCE((SELECT MAX(m.maintenance_date) FROM maintenance m WHERE m.device_id=v.device_id),'')
-                         FROM devices v LEFT JOIN departments d ON d.department_id=v.department_id ORDER BY v.asset_code""")
+        rows=self.api.export_rows()
         with open(path,"w",newline="",encoding="utf-8-sig") as f:
             w=csv.writer(f);w.writerow(["Asset code","Device","Category","Brand","Model","Department","Status","Received date","Last maintenance"]);w.writerows(rows)
         messagebox.showinfo("Export complete",f"Report saved to:\n{path}")
 
     def on_close(self):
-        self.db.close();self.destroy()
+        self.api.close();self.destroy()
 
 if __name__ == "__main__":
     app=AssetApp()
